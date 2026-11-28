@@ -215,6 +215,40 @@ QQ 不支持——除非确定目标平台支持，否则别用。
 自己发的消息不会回流成事件（框架过滤 `Sender == SelfId`）。单条消息处理默认 5 分钟超时
 （`ctx` 会取消，`bot.msg_event_timeout_sec` 可配）——长任务用 `StartCron`/goroutine，别卡事件。
 
+### 6.1 优雅重启与 `TrackWork`（一次性后台任务）
+
+Bot 重启（面板重启、`/reboot`、自动更新、插件市场完成后的重启）默认会等待进行中的工作
+结束再替换进程。插件按工作形态区分：
+
+| 工作形态 | 是否被等待 | 做法 |
+| --- | --- | --- |
+| 事件回调内同步完成（含回调内 `wg.Wait()` 的并发下载） | ✅ 框架自动登记 | 无需处理 |
+| 事件返回后继续跑的**一次性**任务（`b.Go` 异步推送、cron 单次播报、下载后再发送） | ❌ 需显式登记 | 用 `b.TrackWork(label)` 包住任务体 |
+| 常驻循环 / 长期服务（ticker 轮询、重连循环、索引刷新） | 不应登记（否则重启要等到超时） | 保持原样，`OnUnload` 里 cancel |
+
+```go
+// 兼容旧版框架的写法：新框架断言成功则登记，旧框架自动退化为不登记（功能不受影响）
+type workTracker interface{ TrackWork(label string) func() }
+
+func trackWork(b bot.Bot, label string) func() {
+	if wt, ok := b.(workTracker); ok {
+		return wt.TrackWork(label)
+	}
+	return func() {}
+}
+
+b.Go("my-push", func() {
+	end := trackWork(b, "我的插件 · 推送")
+	defer end()
+	// 生成/发送内容……
+})
+```
+
+- `label` 会显示在面板「重启等待中」横幅里，写成「插件名 · 任务摘要」；
+- 等待上限由框架配置 `bot.restart_wait_timeout_sec` 控制（默认 300 秒），管理员可强制重启；
+- 事件回调内同步完成的工作在所有版本都由框架自动等待，无需这段代码；
+- 常驻循环**不要**登记：它们只在 `OnUnload` 时取消，登记会让每次重启都等到超时。
+
 ## 7. 生命周期与注入（按调用顺序）
 
 ```
@@ -376,3 +410,5 @@ go test ./plugins/<id>/...
   持久化历史里的媒体优先用 `bot.MediaRefresher` 续期。
 - 长耗时（下载/AI/轮询）别卡在 `OnGroupMsg` 里超过 5 分钟；常驻后台任务在 `Start` 里起 goroutine，
   但要用自建 context 并在 `OnUnload` 取消（`Start` 的 ctx 返回后即失效），别泄漏。
+- 事件返回后的一次性后台推送（群刊/看板/点歌/订阅推送/预警播报等）记得用 `b.TrackWork(label)`
+  登记（旧框架用可选接口断言，见 6.1），否则 Bot 重启可能把推送打断；常驻循环不要登记。

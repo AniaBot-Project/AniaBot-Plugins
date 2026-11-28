@@ -509,6 +509,10 @@ func (p *GroupDigestPlugin) stateFor(gid string) *groupState {
 // triggerDigest 异步生成并发送群刊；b.Go 提供崩溃恢复，且不阻塞消息分发。
 func (p *GroupDigestPlugin) triggerDigest(b bot.Bot, gid message.QID, snapshot []digestMessage) {
 	b.Go("群刊-"+gid.String(), func() {
+		// 登记为进行中的一次性后台任务：Bot 重启（面板 / /reboot / 自动更新 /
+		// 插件市场）会等它结束再替换进程，避免群刊发到一半被截断
+		end := trackWork(b, "群刊 "+gid.String())
+		defer end()
 		// OnGroupMsg 的 ctx 在返回后即被取消，这里使用独立超时上下文
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -528,6 +532,15 @@ func (p *GroupDigestPlugin) triggerDigest(b bot.Bot, gid message.QID, snapshot [
 			p.notifyError(b, gid, err)
 		}
 	})
+}
+
+// trackWork 把一次性后台任务登记为「进行中」：新框架上 Bot 重启会等待它完成；
+// 旧框架没有 TrackWork 能力时退化为直接执行（功能不受影响）。
+func trackWork(b bot.Bot, label string) func() {
+	if wt, ok := b.(interface{ TrackWork(string) func() }); ok {
+		return wt.TrackWork(label)
+	}
+	return func() {}
 }
 
 // digestMessage 一条参与群刊生成的群消息。

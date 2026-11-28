@@ -51,6 +51,9 @@
 - 元信息 `Meta.Name` 建议与 `plugin.json` 的 `name` 一致（面板已安装列表以此展示）
 - 可选的扩展能力照常生效：`ConfigSchema()` 让面板「配置管理」自动渲染表单；`ConfigRegistrar` 动态注册配置字段；`PlatformEventHandler` 接收平台专属事件；`InteractionHandler` 接收内联按钮点击；`UnloadEvent`（`OnUnload`）在插件卸载前清理资源与数据；`OnPanic` 处理运行期 panic
 - 实现 `UnloadEvent` 的插件必须把 `min_framework` 抬到 `4.7.7` 及以上（更早的框架没有该接口）
+- 事件返回后继续跑的一次性后台任务（异步推送、cron 单次播报、下载后再发送）建议用
+  `b.TrackWork(label)` 登记，Bot 重启会等待其完成；旧框架用可选接口
+  `interface{ TrackWork(string) func() }` 断言探测即可兼容。常驻循环不要登记（见 AGENTS.md 6.1）
 - 禁止在 `init()` 中做网络请求/读写文件等有副作用操作（安装编译期会被执行）
 
 ## 示例

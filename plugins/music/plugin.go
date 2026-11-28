@@ -705,11 +705,24 @@ func (p *MusicPlugin) onPickInteraction(b bot.Bot, ev *message.InteractionEvent,
 	ev.AnswerText = fmt.Sprintf("🎵 正在获取《%s》，稍等…", truncate(t.Name, 30))
 	b.Go("music-pick", func() {
 		defer p.releasePick(key)
+		// 登记为进行中的一次性后台任务：Bot 重启会等音频下载/发送结束再替换进程，
+		// 避免点歌发到一半被截断
+		end := trackWork(b, "点歌 "+truncate(t.Name, 30))
+		defer end()
 		p.sendPlain(b, s.isGroup, s.chat, fmt.Sprintf("🎵 正在发送《%s》，请稍候…", truncate(t.Name, 30)))
 		p.deliverPick(context.Background(), b, s.isGroup, s.chat, s.source, t, func(text string) {
 			p.sendPlain(b, s.isGroup, s.chat, text)
 		}, ev.UserId)
 	})
+}
+
+// trackWork 把一次性后台任务登记为「进行中」：新框架上 Bot 重启会等待它完成；
+// 旧框架没有 TrackWork 能力时退化为直接执行（功能不受影响）。
+func trackWork(b bot.Bot, label string) func() {
+	if wt, ok := b.(interface{ TrackWork(string) func() }); ok {
+		return wt.TrackWork(label)
+	}
+	return func() {}
 }
 
 // parsePagePayload 解析翻页按钮回调载荷 "pg:<页码>"。

@@ -205,6 +205,9 @@ func (p *RSSPlugin) dispatch(ctx context.Context, b bot.Bot, chat string, args [
 		p.cmdDel(ctx, b, chat, strings.Join(rest, " "))
 	case "now", "check", "检查", "更新":
 		go func() {
+			// 登记为进行中的一次性后台任务：Bot 重启会等本次检查推送结束
+			end := trackWork(b, "RSS 手动检查推送")
+			defer end()
 			// 与后台轮询互斥：正在轮询时跳过本次手动检查，避免重复推送
 			if !p.pollMu.TryLock() {
 				p.Logger.Info("手动检查跳过：后台轮询进行中", "chat", chat)
@@ -358,6 +361,15 @@ func (p *RSSPlugin) listChatSubs(ctx context.Context, chat string) []feedSub {
 
 // ---------- 后台轮询 ----------
 
+// trackWork 把一次性后台任务登记为「进行中」：新框架上 Bot 重启会等待它完成；
+// 旧框架没有 TrackWork 能力时退化为直接执行（功能不受影响）。
+func trackWork(b bot.Bot, label string) func() {
+	if wt, ok := b.(interface{ TrackWork(string) func() }); ok {
+		return wt.TrackWork(label)
+	}
+	return func() {}
+}
+
 // pollLoop 后台轮询主循环：启动 30 秒后先检查一轮，之后按固定间隔轮询。
 func (p *RSSPlugin) pollLoop(ctx context.Context, b bot.Bot, interval time.Duration) {
 	select {
@@ -381,6 +393,10 @@ func (p *RSSPlugin) pollLoop(ctx context.Context, b bot.Bot, interval time.Durat
 
 // pollAll 轮询全部会话的订阅。
 func (p *RSSPlugin) pollAll(b bot.Bot) {
+	// 登记为进行中的一次性后台任务（每次轮询一轮）：Bot 重启会等本轮推送结束
+	// 再替换进程，避免新条目推到一半被截断；常驻循环本身不登记
+	end := trackWork(b, "RSS 推送轮询")
+	defer end()
 	// 轮询本体不可重入：后台轮询与手动检查共用该锁
 	p.pollMu.Lock()
 	defer p.pollMu.Unlock()
