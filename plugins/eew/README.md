@@ -43,7 +43,7 @@
 | `plugin.eew.source` | `sc_eew` | 预警数据源：`sc_eew`、`cenc_eew`、`jma_eew`、`fj_eew`、`cq_eew`、`all_eew` |
 | `plugin.eew.connection_type` | `auto` | 连接模式：`auto` (优先 WS，被拦截自动切 HTTP 轮询)、`websocket`、`http_polling` |
 | `plugin.eew.poll_interval` | `2` | HTTP 轮询间隔（秒） |
-| `plugin.eew.max_age_minutes` | `10` | 历史预警过滤时限（分钟），超过此时间的旧预警静默忽略 |
+| `plugin.eew.max_age_minutes` | `10` | 历史预警过滤时限（分钟），同时校验发震时间与发报时间，任一超过此时限即静默忽略（防止上游迟发/补发旧预警） |
 | `plugin.eew.min_magnitude` | `3.0` | 最小推送震级，低于此值不推送 |
 | `plugin.eew.min_intensity` | `0` | 最小震中预估烈度，0 表示不过滤 |
 | `plugin.eew.push_strategy` | `first_and_final` | 推送策略：`first_and_final` (首报+末报)、`all` (全报)、`first_only` (仅首报) |
@@ -87,3 +87,12 @@
 ## 卸载说明
 
 - 从插件市场卸载或 Bot 退出/重启时，会取消连接管理与配置监视任务、断开 WebSocket 并释放去重缓存，不留残留连接
+
+## 更新日志
+
+### v1.3.3 (2027-01-01)
+- **修复上游迟发/补发旧预警绕过历史时限过滤的问题**：历史预警过滤（`max_age_minutes`）改为同时校验发震时间（`OriginTime`）与发报时间（`ReportTime`），任一超时即静默忽略；`GetEventTime()` 优先返回较早的有效时间，避免上游采集端异常补发时将当前时间写入 `ReportTime` 导致推送过期预警。
+- 同步对齐插件元信息版本与 `plugin.go` 内置版本号，并补充时间过期判定单元测试。
+
+### v1.2.3
+- 接入框架 `TrackWork` 一次性后台任务登记，优化 Bot 重启时对进行中预警/气象推送的平滑等待。
